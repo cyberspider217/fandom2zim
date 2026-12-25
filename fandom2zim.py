@@ -15,6 +15,8 @@ Usage:
     python3 fandom2zim.py https://deadspace.fandom.com --resume  # pick up where you left off
 """
 
+__version__ = "1.1.0"  # Inline CSS, fixed image rewriting, fixed progress tracker
+
 import argparse
 import hashlib
 import json
@@ -634,6 +636,7 @@ def parse_fandom_url(url: str) -> tuple[str, str]:
 
 def run(args):
     base_url, wiki_slug = parse_fandom_url(args.url)
+    print(f"fandom2zim v{__version__}")
     print(f"🌐 Wiki: {base_url}")
 
     client = WikiClient(base_url, rate_limit=args.delay, workers=args.workers)
@@ -740,6 +743,19 @@ def run(args):
                 print(f"  ⚠ Unexpected worker error: {e}")
 
     print(f"  ✓ {done_count[0]} pages downloaded                          ")
+
+    # Diagnostic: verify HTML fix is active on first page
+    sample_files = list(build_dir.glob("*.html"))
+    if sample_files:
+        sample = sample_files[0].read_text(encoding="utf-8", errors="replace")
+        if "<style>" in sample:
+            print("  ✓ CSS is inlined (fix active)")
+        elif "style.css" in sample:
+            print("  ⚠ WARNING: CSS still external — you may be running an old script!")
+        if 'src="data:image' in sample:
+            print("  ⚠ WARNING: Base64 image placeholders found — image rewriting may have failed!")
+        elif 'src="images/' in sample:
+            print("  ✓ Image paths rewritten to local")
 
     if failed:
         print(f"\n  ⚠ {len(failed)} pages failed: {', '.join(failed[:10])}")
