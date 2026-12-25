@@ -297,10 +297,10 @@ def clean_html(raw_html: str, title: str, wiki_name: str, base_url: str) -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{title} — {wiki_name}</title>
-<link rel="stylesheet" href="-/style.css">
+<style>{MINIMAL_CSS}</style>
 </head>
 <body>
-<nav><a href="../Main_Page.html">← {wiki_name}</a></nav>
+<nav><a href="index.html">← {wiki_name}</a></nav>
 <h1>{title}</h1>
 {article_html}
 </body>
@@ -455,7 +455,7 @@ def generate_index_page(pages: list[str], wiki_name: str) -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{wiki_name} — Offline Archive</title>
-<link rel="stylesheet" href="-/style.css">
+<style>{MINIMAL_CSS}</style>
 </head>
 <body>
 <h1>{wiki_name}</h1>
@@ -667,9 +667,15 @@ def run(args):
     # Write CSS
     (build_dir / "-" / "style.css").write_text(MINIMAL_CSS)
 
-    # Resume tracker
+    # Resume tracker — only skip previously downloaded pages with --resume
     tracker = ProgressTracker(build_dir / ".progress")
-    if args.resume:
+    if not args.resume:
+        # Clear progress so all pages are re-downloaded and re-cleaned
+        tracker.completed.clear()
+        progress_file = build_dir / ".progress"
+        if progress_file.exists():
+            progress_file.unlink()
+    else:
         print(f"  Resuming — {len(tracker.completed)} pages already done")
 
     # Enumerate all content pages
