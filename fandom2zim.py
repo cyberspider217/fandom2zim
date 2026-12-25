@@ -36,7 +36,7 @@ from bs4 import BeautifulSoup
 # ZIM writing - try libzim, fall back to directory output + zimwriterfs
 # ---------------------------------------------------------------------------
 try:
-    from libzim.writer import Creator, Item, StringProvider, Hint
+    from libzim.writer import Creator, Item, StringProvider, FileProvider, Hint
 
     HAS_LIBZIM = True
 except ImportError:
@@ -527,7 +527,7 @@ if HAS_LIBZIM:
             return self._mime
 
         def get_contentprovider(self):
-            return StringProvider(self._filepath.read_bytes().decode("latin-1"))
+            return FileProvider(str(self._filepath))
 
         def get_hints(self) -> dict:
             return {Hint.FRONT_ARTICLE: False}
@@ -536,7 +536,7 @@ if HAS_LIBZIM:
 def build_zim_libzim(
     output_path: Path,
     wiki_name: str,
-    pages_dir: Path,
+    build_dir: Path,
     images_dir: Path,
     index_html: str,
     language: str = "eng",
@@ -553,8 +553,10 @@ def build_zim_libzim(
         # Add index page
         creator.add_item(HtmlItem("index.html", wiki_name, index_html, is_front=True))
 
-        # Add all article pages
-        html_files = sorted(pages_dir.glob("*.html"))
+        # Add all article pages (HTML files in build_dir, excluding index.html)
+        html_files = sorted(
+            f for f in build_dir.glob("*.html") if f.name != "index.html"
+        )
         for i, f in enumerate(html_files, 1):
             content = f.read_text(encoding="utf-8", errors="replace")
             path = f.name
@@ -565,21 +567,14 @@ def build_zim_libzim(
 
         print(f"  ✓ Added {len(html_files)} pages                ")
 
-        # Add images
+        # Add images (using FileProvider for proper binary handling)
         if images_dir.exists():
-            img_files = list(images_dir.iterdir())
+            img_files = [f for f in images_dir.iterdir() if f.is_file()]
             for i, f in enumerate(img_files, 1):
-                if f.is_file():
-                    try:
-                        zim_path = f"images/{f.name}"
-                        mime, _ = mimetypes.guess_type(str(f))
-                        mime = mime or "application/octet-stream"
-                        content = f.read_bytes()
-                        creator.add_item(
-                            HtmlItem(zim_path, "", content.decode("latin-1"), is_front=False)
-                        )
-                    except Exception as e:
-                        print(f"  ⚠ Skipped image {f.name}: {e}")
+                try:
+                    creator.add_item(ImageItem(f"images/{f.name}", f))
+                except Exception as e:
+                    print(f"  ⚠ Skipped image {f.name}: {e}")
                 if i % 100 == 0:
                     print(f"  ... added {i}/{len(img_files)} images", end="\r")
             print(f"  ✓ Added {len(img_files)} images                ")
