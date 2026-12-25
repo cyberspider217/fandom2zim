@@ -269,15 +269,20 @@ def clean_html(raw_html: str, title: str, wiki_name: str, base_url: str) -> str:
 
     # Rewrite image sources to local paths
     for img in soup.find_all("img"):
-        src = img.get("src") or img.get("data-src") or ""
-        if src:
-            local = image_url_to_path(src)
-            if local:
-                img["src"] = local
-                # Remove lazy-load attributes
-                for attr in ["data-src", "data-srcset", "srcset"]:
-                    if attr in img.attrs:
-                        del img.attrs[attr]
+        # Try src first, fall back to data-src if src is a placeholder
+        local = None
+        for attr in ["src", "data-src"]:
+            url = img.get(attr, "")
+            if url:
+                local = image_url_to_path(url)
+                if local:
+                    break
+        if local:
+            img["src"] = local
+            # Remove lazy-load attributes
+            for attr in ["data-src", "data-srcset", "srcset"]:
+                if attr in img.attrs:
+                    del img.attrs[attr]
 
     # Remove empty divs and spans that Fandom leaves behind
     for tag in soup.find_all(["div", "span"]):
@@ -292,7 +297,7 @@ def clean_html(raw_html: str, title: str, wiki_name: str, base_url: str) -> str:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{title} — {wiki_name}</title>
-<link rel="stylesheet" href="../-/style.css">
+<link rel="stylesheet" href="-/style.css">
 </head>
 <body>
 <nav><a href="../Main_Page.html">← {wiki_name}</a></nav>
@@ -637,7 +642,18 @@ def run(args):
     print("📋 Fetching site info...")
     site_info = client.get_site_info()
     wiki_name = site_info.get("sitename", wiki_slug.title() + " Wiki")
-    language = site_info.get("lang", "en")
+    language_2 = site_info.get("lang", "en")
+    # Map common 2-letter ISO 639-1 codes to 3-letter ISO 639-3 for libzim
+    LANG_MAP = {
+        "en": "eng", "es": "spa", "fr": "fra", "de": "deu", "it": "ita",
+        "pt": "por", "ru": "rus", "ja": "jpn", "zh": "zho", "ko": "kor",
+        "nl": "nld", "pl": "pol", "sv": "swe", "ar": "ara", "hi": "hin",
+        "tr": "tur", "th": "tha", "vi": "vie", "uk": "ukr", "cs": "ces",
+        "fi": "fin", "da": "dan", "no": "nor", "hu": "hun", "ro": "ron",
+        "id": "ind", "ms": "msa", "he": "heb", "el": "ell", "bg": "bul",
+        "ca": "cat", "hr": "hrv", "sk": "slk", "sl": "slv", "sr": "srp",
+    }
+    language = LANG_MAP.get(language_2, language_2)
     print(f"  Name: {wiki_name} | Language: {language}")
 
     # Set up output directories
