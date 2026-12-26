@@ -15,7 +15,7 @@ Usage:
     python3 fandom2zim.py https://deadspace.fandom.com --resume  # pick up where you left off
 """
 
-__version__ = "1.1.0"  # Inline CSS, fixed image rewriting, fixed progress tracker
+__version__ = "1.2.0"  # Added ZIM metadata (icon, language, title), --rebuild flag
 
 import argparse
 import hashlib
@@ -46,6 +46,17 @@ except ImportError:
 
 
 # ========================== Configuration ==================================
+
+# Map common 2-letter ISO 639-1 codes to 3-letter ISO 639-3 for libzim
+LANG_MAP = {
+    "en": "eng", "es": "spa", "fr": "fra", "de": "deu", "it": "ita",
+    "pt": "por", "ru": "rus", "ja": "jpn", "zh": "zho", "ko": "kor",
+    "nl": "nld", "pl": "pol", "sv": "swe", "ar": "ara", "hi": "hin",
+    "tr": "tur", "th": "tha", "vi": "vie", "uk": "ukr", "cs": "ces",
+    "fi": "fin", "da": "dan", "no": "nor", "hu": "hun", "ro": "ron",
+    "id": "ind", "ms": "msa", "he": "heb", "el": "ell", "bg": "bul",
+    "ca": "cat", "hr": "hrv", "sk": "slk", "sl": "slv", "sr": "srp",
+}
 
 # Fandom page elements to strip (ads, nav, tracking, edit buttons, etc.)
 STRIP_SELECTORS = [
@@ -540,6 +551,47 @@ if HAS_LIBZIM:
             return {Hint.FRONT_ARTICLE: False}
 
 
+def _get_favicon(build_dir: Path, wiki_name: str) -> bytes:
+    """Get a 48x48 PNG favicon for the ZIM. Looks for one saved during download,
+    falls back to a generated default."""
+    favicon_path = build_dir / "favicon.png"
+    if favicon_path.exists():
+        data = favicon_path.read_bytes()
+        if len(data) > 0:
+            return data
+
+    # Generate a simple 48x48 blue book icon
+    import struct, zlib
+    width, height = 48, 48
+    pixels = []
+    for y in range(height):
+        row = []
+        for x in range(width):
+            r, g, b, a = 0, 0, 0, 0
+            if 10 <= x <= 37 and 8 <= y <= 39:
+                r, g, b, a = 79, 195, 247, 255
+            if 23 <= x <= 25 and 6 <= y <= 41:
+                r, g, b, a = 255, 255, 255, 255
+            if 12 <= x <= 21 and y in (14, 18, 22, 26, 30):
+                r, g, b, a = 26, 26, 46, 255
+            if 27 <= x <= 35 and y in (14, 18, 22, 26, 30):
+                r, g, b, a = 26, 26, 46, 255
+            row.extend([r, g, b, a])
+        pixels.append(bytes(row))
+
+    def _chunk(ctype, data):
+        c = ctype + data
+        return struct.pack('>I', len(data)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+
+    raw = b''
+    for row in pixels:
+        raw += b'\x00' + row
+    return (b'\x89PNG\r\n\x1a\n' +
+            _chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)) +
+            _chunk(b'IDAT', zlib.compress(raw)) +
+            _chunk(b'IEND', b''))
+
+
 def build_zim_libzim(
     output_path: Path,
     wiki_name: str,
@@ -547,12 +599,29 @@ def build_zim_libzim(
     images_dir: Path,
     index_html: str,
     language: str = "eng",
+    description: str = "",
 ):
     """Build ZIM directly with libzim."""
     print(f"\n📦 Building ZIM: {output_path}")
 
     with Creator(str(output_path)).config_indexing(True, language) as creator:
         creator.set_mainpath("index.html")
+
+        # --- ZIM metadata (what Kiwix reads for library display) ---
+        creator.add_metadata("Language", language)
+        creator.add_metadata("Title", wiki_name)
+        creator.add_metadata("Description", description or f"Offline copy of {wiki_name}")
+        creator.add_metadata("Creator", wiki_name)
+        creator.add_metadata("Publisher", "fandom2zim")
+        creator.add_metadata("Date", date.today().isoformat())
+
+        # --- Illustration (icon shown in Kiwix library) ---
+        try:
+            icon_png = _get_favicon(build_dir, wiki_name)
+            creator.add_illustration(icon_png, 48)
+            print("  ✓ Added illustration (48×48)")
+        except Exception as e:
+            print(f"  ⚠ Could not add illustration: {e}")
 
         # Add CSS
         creator.add_item(CssItem("-/style.css", MINIMAL_CSS))
@@ -646,16 +715,6 @@ def run(args):
     site_info = client.get_site_info()
     wiki_name = site_info.get("sitename", wiki_slug.title() + " Wiki")
     language_2 = site_info.get("lang", "en")
-    # Map common 2-letter ISO 639-1 codes to 3-letter ISO 639-3 for libzim
-    LANG_MAP = {
-        "en": "eng", "es": "spa", "fr": "fra", "de": "deu", "it": "ita",
-        "pt": "por", "ru": "rus", "ja": "jpn", "zh": "zho", "ko": "kor",
-        "nl": "nld", "pl": "pol", "sv": "swe", "ar": "ara", "hi": "hin",
-        "tr": "tur", "th": "tha", "vi": "vie", "uk": "ukr", "cs": "ces",
-        "fi": "fin", "da": "dan", "no": "nor", "hu": "hun", "ro": "ron",
-        "id": "ind", "ms": "msa", "he": "heb", "el": "ell", "bg": "bul",
-        "ca": "cat", "hr": "hrv", "sk": "slk", "sl": "slv", "sr": "srp",
-    }
     language = LANG_MAP.get(language_2, language_2)
     print(f"  Name: {wiki_name} | Language: {language}")
 
@@ -669,6 +728,18 @@ def run(args):
 
     # Write CSS
     (build_dir / "-" / "style.css").write_text(MINIMAL_CSS)
+
+    # Try to download the wiki's favicon for ZIM illustration
+    favicon_path = build_dir / "favicon.png"
+    if not favicon_path.exists():
+        try:
+            fav_url = f"{base_url}/Special:FilePath/Site-favicon.ico"
+            resp = client.session.get(fav_url, timeout=10)
+            if resp.status_code == 200 and len(resp.content) > 0:
+                favicon_path.write_bytes(resp.content)
+                print(f"  ✓ Downloaded wiki favicon")
+        except Exception:
+            pass  # Will use generated fallback
 
     # Resume tracker — only skip previously downloaded pages with --resume
     tracker = ProgressTracker(build_dir / ".progress")
@@ -836,6 +907,70 @@ def run(args):
     print(f"   Drop it into your Kiwix library directory and it should show up.")
 
 
+# ========================== Rebuild ========================================
+
+def rebuild(args):
+    """Rebuild ZIM from an existing build directory without re-downloading."""
+    print(f"fandom2zim v{__version__} (rebuild mode)")
+
+    base_url = args.url.rstrip("/")
+    wiki_slug = base_url.split("//")[1].split(".")[0]
+    build_dir = Path(args.output_dir) / f"{wiki_slug}_build"
+    images_dir = build_dir / "images"
+
+    if not build_dir.exists():
+        print(f"❌ Build directory not found: {build_dir}")
+        print(f"   Run without --rebuild first to download the wiki.")
+        sys.exit(1)
+
+    html_files = list(build_dir.glob("*.html"))
+    if not html_files:
+        print(f"❌ No HTML files found in {build_dir}")
+        sys.exit(1)
+
+    # Try to read wiki name from index.html title
+    index_path = build_dir / "index.html"
+    wiki_name = wiki_slug.replace("_", " ").title()
+    if index_path.exists():
+        index_content = index_path.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"<title>(.+?)</title>", index_content)
+        if m:
+            wiki_name = m.group(1)
+    else:
+        # Generate a basic index
+        pages = [f.stem for f in html_files if f.name != "index.html"]
+        index_content = generate_index_page(pages, wiki_name)
+        index_path.write_text(index_content, encoding="utf-8")
+
+    index_html = index_path.read_text(encoding="utf-8", errors="replace")
+
+    page_count = len([f for f in html_files if f.name != "index.html"])
+    img_count = len(list(images_dir.iterdir())) if images_dir.exists() else 0
+    print(f"📂 Build directory: {build_dir}")
+    print(f"   {page_count} pages, {img_count} images")
+
+    output_zim = Path(args.output_dir) / f"{wiki_slug}.zim"
+
+    # Detect language from an article page
+    language = "eng"
+    for f in html_files:
+        content = f.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'lang="(\w+)"', content)
+        if m:
+            lang2 = m.group(1)
+            language = LANG_MAP.get(lang2, lang2)
+            break
+
+    if HAS_LIBZIM and not args.use_zimwriterfs:
+        build_zim_libzim(output_zim, wiki_name, build_dir, images_dir, index_html, language)
+    else:
+        if not HAS_LIBZIM:
+            print("\n⚠ libzim not installed — using zimwriterfs")
+        build_zim_zimwriterfs(output_zim, wiki_name, build_dir, language)
+
+    print(f"\n✅ Done! Rebuilt ZIM: {output_zim}")
+
+
 # ========================== CLI ============================================
 
 def main():
@@ -869,9 +1004,15 @@ Examples:
                         help="Use zimwriterfs instead of libzim (must be installed)")
     parser.add_argument("-w", "--workers", type=int, default=4,
                         help="Number of parallel download threads (default: 4)")
+    parser.add_argument("--rebuild", action="store_true",
+                        help="Rebuild ZIM from existing build directory (no downloading)")
 
     args = parser.parse_args()
-    run(args)
+
+    if args.rebuild:
+        rebuild(args)
+    else:
+        run(args)
 
 
 if __name__ == "__main__":
