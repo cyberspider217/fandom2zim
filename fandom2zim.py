@@ -15,7 +15,7 @@ Usage:
     python3 fandom2zim.py https://deadspace.fandom.com --resume  # pick up where you left off
 """
 
-__version__ = "1.2.0"  # Added ZIM metadata (icon, language, title), --rebuild flag
+__version__ = "1.2.1"  # Windows compatibility: encoding + filename sanitization
 
 import argparse
 import hashlib
@@ -337,6 +337,11 @@ def page_to_zim_path(title: str) -> str:
     return page_to_path(title)
 
 
+def _sanitize_filename(name: str) -> str:
+    """Remove characters that are illegal in Windows filenames."""
+    return re.sub(r'[<>:"|?*\\]', "_", name)
+
+
 def image_url_to_path(url: str) -> str | None:
     """Convert a Fandom CDN image URL to a local path."""
     # Fandom images: https://static.wikia.nocookie.net/deadspace/images/...
@@ -351,14 +356,14 @@ def image_url_to_path(url: str) -> str | None:
         filename = urllib.parse.unquote(match.group(1))
         # Strip revision parameters
         filename = filename.split("/revision")[0]
-        return f"images/{filename}"
+        return f"images/{_sanitize_filename(filename)}"
 
     # Try just getting the last path segment for other patterns
     if any(ext in path.lower() for ext in [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"]):
         filename = path.split("/")[-1].split("?")[0]
         filename = urllib.parse.unquote(filename)
         if filename:
-            return f"images/{filename}"
+            return f"images/{_sanitize_filename(filename)}"
 
     return None
 
@@ -426,12 +431,14 @@ class ProgressTracker:
         self._lock = threading.Lock()
         self.completed: set[str] = set()
         if state_file.exists():
-            self.completed = set(state_file.read_text().splitlines())
+            self.completed = set(
+                state_file.read_text(encoding="utf-8").splitlines()
+            )
 
     def mark_done(self, title: str):
         with self._lock:
             self.completed.add(title)
-            with open(self.state_file, "a") as f:
+            with open(self.state_file, "a", encoding="utf-8") as f:
                 f.write(title + "\n")
 
     def is_done(self, title: str) -> bool:
@@ -727,7 +734,7 @@ def run(args):
     (build_dir / "-").mkdir(exist_ok=True)
 
     # Write CSS
-    (build_dir / "-" / "style.css").write_text(MINIMAL_CSS)
+    (build_dir / "-" / "style.css").write_text(MINIMAL_CSS, encoding="utf-8")
 
     # Try to download the wiki's favicon for ZIM illustration
     favicon_path = build_dir / "favicon.png"
